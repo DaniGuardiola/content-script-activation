@@ -5,7 +5,7 @@
     "": {
       "name": "content-script-activation",
       "dependencies": {
-        "browser-namespace": "^1.4.0 || ^2.0.0",
+        "browser-namespace": "^1.4.0",
       },
       "devDependencies": {
         "@arethetypeswrong/cli": "^0.18.6",
