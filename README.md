@@ -95,7 +95,7 @@ setupContentScriptActivation({
 
 `styles` and `scripts` take a file name, an object, a list of names, or a list of objects. The objects have the options of [`scripting.insertCSS`](https://developer.mozilla.org/en-US/docs/Mozilla/Add-ons/WebExtensions/API/scripting/insertCSS) and [`scripting.executeScript`](https://developer.mozilla.org/en-US/docs/Mozilla/Add-ons/WebExtensions/API/scripting/executeScript), except `target`: it's always the main frame of the tab.
 
-A list of names, such as `["library.js", "content-script.js"]`, runs in order. Objects start in order, but don't wait for each other. If one can't be injected, the click fails, but the others still run.
+A list of names, such as `["library.js", "content-script.js"]`, runs in order. Objects start in order, but don't wait for each other. If one can't be injected, the others still run.
 
 At least one of the scripts has to call `setupActivation`, because that is how the package knows that they are already there. You can leave out the callback if you only want to inject things once.
 
@@ -136,7 +136,7 @@ await activate({ tabId });
 await activate(tab);
 ```
 
-It rejects if something fails, for example if the tab goes to another page in the meantime, and doesn't call `onError`. `activeTab` only covers tabs where the user has just clicked the icon, used a shortcut or similar. For any other tab, you need [host permissions](https://developer.mozilla.org/en-US/docs/Mozilla/Add-ons/WebExtensions/manifest.json/host_permissions).
+It rejects if something fails, for example on a page that the extension can't access, and doesn't call `onError`. `activeTab` only covers tabs where the user has just clicked the icon, used a shortcut or similar. For any other tab, you need [host permissions](https://developer.mozilla.org/en-US/docs/Mozilla/Add-ons/WebExtensions/manifest.json/host_permissions).
 
 ### In the content script
 
