@@ -24,6 +24,25 @@ async function activateContentScript(
   return isInjected;
 }
 
+/**
+ * Identifies the page that is open in a tab, by the time when it was opened. Not with `documentId`,
+ * because Chrome can still run a script for a page that has been left, in the page that replaced it.
+ */
+async function identifyPage(tabId: number) {
+  const [frame] = await browser.scripting.executeScript({
+    target: { tabId },
+    func: () => performance.timeOrigin,
+    injectImmediately: true,
+  });
+  return frame?.result;
+}
+
+/** Throws if another page has been opened in the tab. */
+async function checkPage(tabId: number, page: unknown) {
+  if ((await identifyPage(tabId).catch(() => undefined)) !== page)
+    throw new Error("The tab has navigated to another page.");
+}
+
 type Tab = Browser.Tabs.Tab;
 type ScriptInjection = Omit<Browser.Scripting.ScriptInjection, "target">;
 type CSSInjection = Omit<Browser.Scripting.CSSInjection, "target">;
@@ -38,13 +57,11 @@ type InjectContext = {
 
 type InjectOptions = {
   /**
-   * Called before the scripts and styles are injected. Make sure that it
-   * finishes: until then, nothing else is injected in the same tab.
+   * Called before the scripts and styles are injected.
    */
   beforeInjection?: (context: InjectContext) => void | Promise<void>;
   /**
-   * Called after the scripts and styles are injected. Make sure that it
-   * finishes: until then, nothing else is injected in the same tab.
+   * Called after the scripts and styles are injected.
    */
   afterInjection?: (context: InjectContext) => void | Promise<void>;
   /**
@@ -156,36 +173,40 @@ export function setupContentScriptActivation(
     },
   } = resolvedOptions;
 
-  /** The last injection of each tab, while it runs. */
-  const injections = new Map<number, Promise<void>>();
+  /** The injection of each page. Failed ones are removed, so that the next activation tries again. */
+  const injections = new Map<string, Promise<void>>();
 
   async function activate(target: ActivationTarget) {
-    const tab =
-      "tabId" in target ? await browser.tabs.get(target.tabId) : target;
-    if (!tab.id) return;
-    const context = { tab, tabId: tab.id };
+    const tabId = "tabId" in target ? target.tabId : target.id;
+    if (!tabId) return;
 
+    // Before anything else, because the tab can navigate at any time. It fails where extensions
+    // cannot inject, but a script from the manifest can still be there.
+    const identification = identifyPage(tabId);
+    const page = await identification.catch(() => undefined);
+
+    const tab = await browser.tabs.get(tabId);
     if (filterTab && !(await filterTab(tab))) return;
 
-    // A script that is there can be activated right away, even if an injection is still running.
+    const context = { tab, tabId };
+    await checkPage(tabId, page);
     if (await activateContentScript(context, scriptId)) return;
+    await identification;
 
-    // Wait for the previous injection: two at once would inject the script twice.
-    const injection = Promise.allSettled([injections.get(tab.id)]).then(() =>
-      injectAndActivate(context),
-    );
-    injections.set(tab.id, injection);
-    try {
-      await injection;
-    } finally {
-      if (injections.get(tab.id) === injection) injections.delete(tab.id);
+    const key = `${tabId} ${String(page)}`;
+    let injection = injections.get(key);
+    if (!injection) {
+      injection = injectContentScript(context, page);
+      injections.set(key, injection);
+      injection.catch(() => injections.delete(key));
     }
+    await injection;
+
+    await checkPage(tabId, page);
+    await activateContentScript(context, scriptId);
   }
 
-  async function injectAndActivate(context: InjectContext) {
-    // The previous injection may have added the script.
-    if (await activateContentScript(context, scriptId)) return;
-
+  async function injectContentScript(context: InjectContext, page: unknown) {
     // injection shorthand
     const resolvedInject =
       typeof inject === "string" || Array.isArray(inject)
@@ -197,6 +218,7 @@ export function setupContentScriptActivation(
     await beforeInjection?.(context);
 
     // injection
+    await checkPage(context.tabId, page);
     const target = { tabId: context.tabId };
     const results = [
       ...toInjections(scripts).map((script) =>
@@ -212,9 +234,6 @@ export function setupContentScriptActivation(
 
     // after injection
     await afterInjection?.(context);
-
-    // initial activation
-    await activateContentScript(context, scriptId);
   }
 
   if (!injectOnClick) return activate;

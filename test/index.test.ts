@@ -3,10 +3,12 @@ import {
   click,
   files,
   injected,
+  navigate,
   otherTab,
   pageErrors,
   reset,
   restrictedTab,
+  runManifestScripts,
   sendMessage,
   tab,
 } from "./fake-browser.ts";
@@ -231,10 +233,20 @@ test("manual activation rejects, and the next one tries again", async () => {
     injectOnClick: false,
   });
 
-  const first = activate(tab);
-  const second = activate(tab);
-  await expect(first).rejects.toThrow("Oops");
-  await second;
+  await expect(activate(tab)).rejects.toThrow("Oops");
+  await activate(tab);
+  expect(activations).toEqual(["a.js"]);
+});
+
+test("activates a script from the manifest where it cannot inject", async () => {
+  addScript("a.js");
+  runManifestScripts(restrictedTab, ["a.js"]);
+  const activate = setupContentScriptActivation({
+    inject: "a.js",
+    injectOnClick: false,
+  });
+
+  await activate(restrictedTab);
   expect(activations).toEqual(["a.js"]);
 });
 
@@ -261,4 +273,105 @@ test("starts all scripts in order, without waiting for the previous ones", async
   await click();
   expect(injected).toEqual(["a.js", "func", "b.js", "c.js", "a.css", "b.css"]);
   expect(activations).toEqual(["c.js"]);
+});
+
+test("a stylesheet that fails does not stop the scripts, or inject them twice", async () => {
+  const loaded = Promise.withResolvers<void>();
+  const activate = setupContentScriptActivation({
+    inject: {
+      scripts: {
+        func: async () => {
+          injected.push("func");
+          await loaded.promise;
+          runManifestScripts(tab, ["a.js"]);
+        },
+      },
+      styles: "missing.css",
+    },
+    injectOnClick: false,
+  });
+  addScript("a.js");
+
+  const first = activate(tab);
+  await Bun.sleep(1);
+  const second = activate(tab);
+  await Bun.sleep(1);
+  loaded.resolve();
+  const reason = new Error("Could not load file: 'missing.css'.");
+  expect(await Promise.allSettled([first, second])).toEqual([
+    { status: "rejected", reason },
+    { status: "rejected", reason },
+  ]);
+  expect(injected).toEqual(["func"]);
+
+  await activate(tab);
+  expect(injected).toEqual(["func"]);
+  expect(activations).toEqual(["a.js"]);
+});
+
+test.each(["filterTab", "beforeInjection", "scripts", "afterInjection"])(
+  "a navigation during %s does not move the activation to the next page",
+  async (step) => {
+    addScript("a.js");
+    const paused = Promise.withResolvers<void>();
+    const resumed = Promise.withResolvers<void>();
+    const pauseIn = (current: string) => async () => {
+      if (current !== step) return;
+      paused.resolve();
+      await resumed.promise;
+    };
+    const activate = setupContentScriptActivation({
+      filterTab: async ({ url }) => {
+        await pauseIn("filterTab")();
+        return url === "https://example.com/";
+      },
+      inject: {
+        beforeInjection: pauseIn("beforeInjection"),
+        scripts: [{ func: pauseIn("scripts") }, { files: ["a.js"] }],
+        afterInjection: pauseIn("afterInjection"),
+      },
+      injectOnClick: false,
+    });
+
+    const activation = activate(tab);
+    await paused.promise;
+    navigate(tab, "https://example.com/excluded");
+    injected.length = 0;
+    addScript("a.js");
+    runManifestScripts(tab, ["a.js"]);
+    resumed.resolve();
+    await expect(activation).rejects.toThrow();
+    expect(injected).toEqual([]);
+    expect(activations).toEqual([]);
+  },
+);
+
+test("filters the page that is open, even if the tab object is from the previous one", async () => {
+  const activate = setupContentScriptActivation({
+    filterTab: ({ url }) => url === "https://example.com/",
+    inject: "a.js",
+    injectOnClick: false,
+  });
+  const before = { ...tab };
+  navigate(tab, "https://example.com/excluded");
+
+  await activate(before);
+  expect(injected).toEqual([]);
+});
+
+test("a hook that never finishes only blocks its own page", async () => {
+  addScript("a.js");
+  const beforeInjection = mock().mockReturnValueOnce(new Promise(() => {}));
+  setupContentScriptActivation({
+    inject: { scripts: "a.js", beforeInjection },
+  });
+
+  await click();
+  await click();
+  expect(beforeInjection).toHaveBeenCalledTimes(1);
+
+  navigate(tab);
+  await click(tab, 2);
+  expect(injected).toEqual(["a.js"]);
+  expect(activations).toEqual(["a.js", "a.js"]);
 });
