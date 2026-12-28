@@ -79,7 +79,10 @@ There are two more: [`scriptId`](#more-than-one-setup) and [`injectOnClick`](#ac
 setupContentScriptActivation({
   inject: {
     styles: "content-style.css",
-    scripts: ["content-script.js", { files: ["page.js"], world: "MAIN" }],
+    scripts: [
+      { files: ["content-script.js"] },
+      { files: ["page.js"], world: "MAIN" },
+    ],
     beforeInjection: async ({ tab, tabId }) => {
       // runs before anything is injected
     },
@@ -90,11 +93,9 @@ setupContentScriptActivation({
 });
 ```
 
-`styles` and `scripts` take a file name, an object, or an array of them. The objects have the options of [`scripting.insertCSS`](https://developer.mozilla.org/en-US/docs/Mozilla/Add-ons/WebExtensions/API/scripting/insertCSS) and [`scripting.executeScript`](https://developer.mozilla.org/en-US/docs/Mozilla/Add-ons/WebExtensions/API/scripting/executeScript), except `target`: it's always the main frame of the tab.
+`styles` and `scripts` take a file name, an object, a list of names, or a list of objects. The objects have the options of [`scripting.insertCSS`](https://developer.mozilla.org/en-US/docs/Mozilla/Add-ons/WebExtensions/API/scripting/insertCSS) and [`scripting.executeScript`](https://developer.mozilla.org/en-US/docs/Mozilla/Add-ons/WebExtensions/API/scripting/executeScript), except `target`: it's always the main frame of the tab.
 
-Styles go first, and then the scripts, in order. If one can't be injected, the click fails and the rest are left out.
-
-Make sure that both hooks finish. Until they do, nothing else is injected in that tab, even after a reload.
+A list of names, such as `["library.js", "content-script.js"]`, runs in order. Objects start in order, but don't wait for each other. If one can't be injected, the click fails, but the others still run.
 
 At least one of the scripts has to call `setupActivation`, because that is how the package knows that they are already there. You can leave out the callback if you only want to inject things once.
 
@@ -135,11 +136,11 @@ await activate({ tabId });
 await activate(tab);
 ```
 
-It rejects if something fails, and doesn't call `onError`. `activeTab` only covers tabs where the user has just clicked the icon, used a shortcut or similar. For any other tab, you need [host permissions](https://developer.mozilla.org/en-US/docs/Mozilla/Add-ons/WebExtensions/manifest.json/host_permissions).
+It rejects if something fails, for example if the tab goes to another page in the meantime, and doesn't call `onError`. `activeTab` only covers tabs where the user has just clicked the icon, used a shortcut or similar. For any other tab, you need [host permissions](https://developer.mozilla.org/en-US/docs/Mozilla/Add-ons/WebExtensions/manifest.json/host_permissions).
 
 ### In the content script
 
-The callback receives the tab, as it was when the icon was clicked:
+The callback receives the tab:
 
 ```ts
 setupActivation(({ tab, tabId }) => {
@@ -151,4 +152,4 @@ setupActivation(({ tab, tabId }) => {
 
 - "Once" means once per page load. After a navigation or a reload, the next click injects the script again.
 - When your extension updates, pages that are already open keep the old script, cut off from the extension. The next click injects the new one next to it.
-- This is tested in Chrome. It only uses APIs that Firefox has too, through [`browser-namespace`](https://github.com/DaniGuardiola/browser-namespace), but it isn't tested there.
+- It works in Chrome and Firefox, through [`browser-namespace`](https://github.com/DaniGuardiola/browser-namespace). Firefox doesn't have extension service workers, so add a `scripts` entry to the manifest too: `"background": { "service_worker": "service-worker.js", "scripts": ["service-worker.js"] }`.
