@@ -14,7 +14,7 @@ async function activateContentScript(
   try {
     const response = await browser.tabs.sendMessage(
       context.tabId,
-      createRequestActivationMessage(context),
+      createRequestActivationMessage(context, scriptId),
     );
     if (isActivationSuccessMessage(response))
       isInjected = response.scriptId === scriptId;

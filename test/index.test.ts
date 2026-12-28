@@ -77,3 +77,15 @@ test("the activation callback is optional", async () => {
   await click();
   expect(injected).toEqual(["a.js"]);
 });
+
+test("instances with a script ID inject once and only activate their own script", async () => {
+  addScript("one.js", "one");
+  addScript("two.js", "two");
+  setupContentScriptActivation({ inject: "one.js", scriptId: "one" });
+  setupContentScriptActivation({ inject: "two.js", scriptId: "two" });
+
+  await click();
+  await click();
+  expect(injected.toSorted()).toEqual(["one.js", "two.js"]);
+  expect(activations.toSorted()).toEqual(["one.js", "one.js", "two.js", "two.js"]);
+});
