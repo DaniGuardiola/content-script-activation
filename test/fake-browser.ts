@@ -96,7 +96,13 @@ export function runManifestScripts(
 
 function runScripts(page: number, names: string[]): void {
   runningIn = page;
-  for (const name of names) files[name]?.();
+  for (const name of names) {
+    try {
+      files[name]?.();
+    } catch (error) {
+      pageErrors.push(error);
+    }
+  }
 }
 
 async function inject({

@@ -238,7 +238,7 @@ test("manual activation rejects, and the next one tries again", async () => {
   expect(activations).toEqual(["a.js"]);
 });
 
-test("rejects when no script answers, and does not inject again", async () => {
+test("rejects when no script answers", async () => {
   addScript("a.js", "another ID");
   const activate = setupContentScriptActivation({
     inject: "a.js",
@@ -246,8 +246,64 @@ test("rejects when no script answers, and does not inject again", async () => {
   });
 
   await expect(activate(tab)).rejects.toThrow("did not answer");
+});
+
+test("injects a script again if it failed before setupActivation", async () => {
+  const error = new Error("The page is not ready");
+  files["a.js"] = () => {
+    addScript("a.js");
+    throw error;
+  };
+  const activate = setupContentScriptActivation({
+    inject: "a.js",
+    injectOnClick: false,
+  });
+
   await expect(activate(tab)).rejects.toThrow("did not answer");
-  expect(injected).toEqual(["a.js"]);
+  expect(pageErrors).toEqual([error]);
+
+  await activate(tab);
+  await activate(tab);
+  expect(injected).toEqual(["a.js", "a.js"]);
+  expect(activations).toEqual(["a.js", "a.js"]);
+});
+
+test("an activation that fails late does not make a newer injection run twice", async () => {
+  files["a.js"] = () => {
+    addScript("a.js");
+  };
+  const retrying = Promise.withResolvers<void>();
+  const retried = Promise.withResolvers<void>();
+  const beforeInjection = mock(async () => {
+    if (beforeInjection.mock.calls.length < 2) return;
+    retrying.resolve();
+    await retried.promise;
+  });
+  const activate = setupContentScriptActivation({
+    inject: { scripts: "a.js", beforeInjection },
+    injectOnClick: false,
+  });
+
+  // Two activations share the first injection. The last message of the second one is slow.
+  const late = Promise.withResolvers<void>();
+  using send = spyOn(browser.tabs, "sendMessage");
+  send.mockImplementation(async (tabId, message) => {
+    if (send.mock.calls.length === 4) await late.promise;
+    return (await sendMessage(tabId, message)) as never;
+  });
+  const first = activate(tab);
+  const second = activate(tab);
+  await expect(first).rejects.toThrow("did not answer");
+
+  const retry = activate(tab);
+  await retrying.promise;
+  late.resolve();
+  await expect(second).rejects.toThrow("did not answer");
+  const last = activate(tab);
+  await Bun.sleep(1);
+  retried.resolve();
+  await Promise.all([retry, last]);
+  expect(injected).toEqual(["a.js", "a.js"]);
 });
 
 test("activates a script from the manifest where it cannot inject", async () => {

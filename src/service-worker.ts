@@ -173,7 +173,7 @@ export function setupContentScriptActivation(
     },
   } = resolvedOptions;
 
-  /** The injection of each page. Failed ones are removed, so that the next activation tries again. */
+  /** The injection of each page. If it fails or no script answers, the next activation tries again. */
   const injections = new Map<string, Promise<void>>();
 
   async function activate(target: ActivationTarget) {
@@ -203,10 +203,12 @@ export function setupContentScriptActivation(
     await injection;
 
     await checkPage(tabId, page);
-    if (!(await activateContentScript(context, scriptId)))
-      throw new Error(
-        "The content script did not answer. It has to call setupActivation(), with the same script ID if there is one.",
-      );
+    if (await activateContentScript(context, scriptId)) return;
+    // Another activation may have started a new injection already.
+    if (injections.get(key) === injection) injections.delete(key);
+    throw new Error(
+      "The content script did not answer. It has to call setupActivation(), with the same script ID if there is one.",
+    );
   }
 
   async function injectContentScript(context: InjectContext, page: unknown) {
