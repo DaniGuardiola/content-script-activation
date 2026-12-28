@@ -1,4 +1,4 @@
-import { afterEach, expect, test } from "bun:test";
+import { afterEach, expect, mock, spyOn, test } from "bun:test";
 import {
   click,
   files,
@@ -6,6 +6,7 @@ import {
   otherTab,
   pageErrors,
   reset,
+  restrictedTab,
   sendMessage,
   tab,
 } from "./fake-browser.ts";
@@ -201,4 +202,40 @@ test("activates manually, with a tab ID or a whole tab", async () => {
   expect(filtered).toEqual(["https://example.com/", "https://example.com/"]);
 
   await expect(activate({ tabId: 99 })).rejects.toThrow("No tab with id: 99.");
+});
+
+test("reports pages that extensions cannot touch, instead of rejecting", async () => {
+  using consoleError = spyOn(console, "error").mockReturnValue();
+  setupContentScriptActivation("a.js");
+
+  await click(restrictedTab);
+  expect(consoleError).toHaveBeenCalledTimes(1);
+  expect(consoleError.mock.lastCall).toContainEqual(
+    new Error("Cannot access a chrome:// URL"),
+  );
+});
+
+test("passes the error of a click and the tab to onError", async () => {
+  const onError = mock();
+  setupContentScriptActivation({ inject: "a.js", onError });
+
+  await click(restrictedTab);
+  expect(onError.mock.calls).toEqual([
+    [new Error("Cannot access a chrome:// URL"), restrictedTab],
+  ]);
+});
+
+test("manual activation rejects, and the next one tries again", async () => {
+  addScript("a.js");
+  const beforeInjection = mock().mockRejectedValueOnce(new Error("Oops"));
+  const activate = setupContentScriptActivation({
+    inject: { scripts: "a.js", beforeInjection },
+    injectOnClick: false,
+  });
+
+  const first = activate(tab);
+  const second = activate(tab);
+  await expect(first).rejects.toThrow("Oops");
+  await second;
+  expect(activations).toEqual(["a.js"]);
 });

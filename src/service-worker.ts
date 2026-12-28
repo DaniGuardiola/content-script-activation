@@ -12,13 +12,13 @@ async function activateContentScript(
 ) {
   let isInjected = false;
   try {
-    const response = await browser.tabs.sendMessage(
+    const response: unknown = await browser.tabs.sendMessage(
       context.tabId,
       createRequestActivationMessage(context, scriptId),
     );
     if (isActivationSuccessMessage(response))
       isInjected = response.scriptId === scriptId;
-  } catch (error) {
+  } catch {
     isInjected = false;
   }
   return isInjected;
@@ -90,6 +90,12 @@ export type ContentScriptActivationOptions = {
    * @default true
    */
   injectOnClick?: boolean;
+  /**
+   * Called when a click on the extension button fails, for example in a page
+   * that extensions cannot access, such as `chrome://extensions`. By default,
+   * the error is logged. Manual activation rejects instead.
+   */
+  onError?: (error: unknown, tab: Tab) => void | Promise<void>;
 };
 
 /**
@@ -131,7 +137,15 @@ export function setupContentScriptActivation(
       ? { inject: { scripts: options } }
       : options;
 
-  const { filterTab, inject, scriptId, injectOnClick = true } = resolvedOptions;
+  const {
+    filterTab,
+    inject,
+    scriptId,
+    injectOnClick = true,
+    onError = (error) => {
+      console.error("Could not activate the content script.", error);
+    },
+  } = resolvedOptions;
 
   /** The last injection of each tab, while it runs. */
   const injections = new Map<number, Promise<void>>();
@@ -216,6 +230,8 @@ export function setupContentScriptActivation(
     await activateContentScript(context, scriptId);
   }
 
-  if (injectOnClick) browser.action.onClicked.addListener(activate);
-  else return activate;
+  if (!injectOnClick) return activate;
+  browser.action.onClicked.addListener((tab) => {
+    void activate(tab).catch((error: unknown) => onError(error, tab));
+  });
 }
