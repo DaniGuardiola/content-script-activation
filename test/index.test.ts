@@ -1,0 +1,79 @@
+import { afterEach, expect, test } from "bun:test";
+import {
+  click,
+  files,
+  injected,
+  otherTab,
+  reset,
+  tab,
+} from "./fake-browser.ts";
+import { setupActivation, setupContentScriptActivation } from "../src/index.ts";
+
+let activations: string[] = [];
+
+/** Adds a content script that writes down its activations. */
+function addScript(name: string, scriptId?: string): void {
+  files[name] = () => {
+    setupActivation(() => {
+      activations.push(name);
+    }, scriptId);
+  };
+}
+
+afterEach(() => {
+  reset();
+  activations = [];
+});
+
+test("injects once per tab and activates on every click", async () => {
+  addScript("a.js");
+  setupContentScriptActivation("a.js");
+
+  await click(tab);
+  await click(tab);
+  expect(injected).toEqual(["a.js"]);
+  expect(activations).toEqual(["a.js", "a.js"]);
+
+  await click(otherTab);
+  expect(injected).toEqual(["a.js", "a.js"]);
+  expect(activations).toHaveLength(3);
+});
+
+test("runs the injection hooks around the injection, only when it injects", async () => {
+  const steps: string[] = [];
+  files["a.js"] = () => {
+    steps.push("script");
+    setupActivation(({ tabId }) => {
+      steps.push(`activation in ${tabId}`);
+    });
+  };
+  setupContentScriptActivation({
+    inject: {
+      beforeInjection: async () => {
+        await Promise.resolve();
+        steps.push("before");
+      },
+      afterInjection: () => {
+        steps.push("after");
+      },
+      scripts: "a.js",
+    },
+  });
+
+  await click();
+  expect(steps).toEqual(["before", "script", "after", "activation in 1"]);
+
+  await click();
+  expect(steps.slice(4)).toEqual(["activation in 1"]);
+});
+
+test("the activation callback is optional", async () => {
+  files["a.js"] = () => {
+    setupActivation();
+  };
+  setupContentScriptActivation("a.js");
+
+  await click();
+  await click();
+  expect(injected).toEqual(["a.js"]);
+});
