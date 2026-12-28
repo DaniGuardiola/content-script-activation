@@ -5,8 +5,10 @@ import {
   injected,
   otherTab,
   reset,
+  sendMessage,
   tab,
 } from "./fake-browser.ts";
+import { browser } from "browser-namespace";
 import { setupActivation, setupContentScriptActivation } from "../src/index.ts";
 
 let activations: string[] = [];
@@ -87,5 +89,27 @@ test("instances with a script ID inject once and only activate their own script"
   await click();
   await click();
   expect(injected.toSorted()).toEqual(["one.js", "two.js"]);
-  expect(activations.toSorted()).toEqual(["one.js", "one.js", "two.js", "two.js"]);
+  expect(activations.toSorted()).toEqual([
+    "one.js",
+    "one.js",
+    "two.js",
+    "two.js",
+  ]);
 });
+
+test.each(["ping", 1, null])(
+  "leaves the message %p to other listeners",
+  async (message) => {
+    files["a.js"] = () => {
+      setupActivation();
+      browser.runtime.onMessage.addListener((received, _, sendResponse) => {
+        sendResponse(["received", received]);
+        return true;
+      });
+    };
+    setupContentScriptActivation("a.js");
+    await click();
+
+    expect(await sendMessage(1, message)).toEqual(["received", message]);
+  },
+);
