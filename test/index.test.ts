@@ -238,47 +238,27 @@ test("manual activation rejects, and the next one tries again", async () => {
   expect(activations).toEqual(["a.js"]);
 });
 
-test("injects the styles, and then the scripts, in the order given", async () => {
-  addScript("b.js");
+test("starts all scripts in order, without waiting for the previous ones", async () => {
+  addScript("c.js");
+  const ready = Promise.withResolvers<void>();
   setupContentScriptActivation({
     inject: {
       scripts: [
-        "a.js",
+        { files: ["a.js"] },
+        { func: () => ready.promise },
         {
-          func: async function setUp() {
-            await Bun.sleep(0);
-            injected.push("end of setUp");
+          func: () => {
+            injected.push("func");
+            ready.resolve();
           },
         },
-        "b.js",
-        "c.js",
+        { files: ["b.js", "c.js"] },
       ],
-      styles: [{ css: "a {}" }, "b.css"],
+      styles: ["a.css", "b.css"],
     },
   });
 
   await click();
-  expect(injected).toEqual([
-    "a {}",
-    "b.css",
-    "a.js",
-    "setUp",
-    "end of setUp",
-    "b.js",
-    "c.js",
-  ]);
-});
-
-test("stops at the first style or script that cannot be injected", async () => {
-  const onError = mock();
-  setupContentScriptActivation({
-    inject: { scripts: "a.js", styles: ["a.css", "missing.css"] },
-    onError,
-  });
-
-  await click();
-  expect(injected).toEqual(["a.css"]);
-  expect(onError.mock.calls).toEqual([
-    [new Error("Could not load file: 'missing.css'."), tab],
-  ]);
+  expect(injected).toEqual(["a.js", "func", "b.js", "c.js", "a.css", "b.css"]);
+  expect(activations).toEqual(["c.js"]);
 });

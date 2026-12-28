@@ -14,8 +14,11 @@ interface Injection {
 }
 
 const clickListeners: ((tab: Browser.Tabs.Tab) => unknown)[] = [];
+/** The open page of each tab, as the time when it was opened. */
+const openPages = new Map<number, number>();
 const messageListeners = new Map<number, Listener[]>();
 let runningIn = 0;
+let time = 0;
 
 /** The content scripts of the extension, by file name. */
 export const files: Record<string, () => void> = {};
@@ -46,6 +49,12 @@ export const otherTab: Browser.Tabs.Tab = createTab(2);
 export const restrictedTab: Browser.Tabs.Tab = createTab(3, "chrome://version");
 const tabs = [tab, otherTab, restrictedTab];
 
+/** Opens another page in the tab, or the same one again. */
+export function navigate({ id = 0 }: Browser.Tabs.Tab, url?: string): void {
+  if (url) findTab(id).url = url;
+  openPages.set(id, ++time);
+}
+
 /** Clicks the extension icon and waits until nothing is left to do. */
 export async function click(
   clicked: Browser.Tabs.Tab = tab,
@@ -62,6 +71,9 @@ export function reset(): void {
   for (const name of Object.keys(files)) delete files[name];
   injected.length = 0;
   pageErrors.length = 0;
+  navigate(tab, "https://example.com/");
+  navigate(otherTab);
+  navigate(restrictedTab);
 }
 
 function findTab(id: number): Browser.Tabs.Tab {
@@ -70,27 +82,44 @@ function findTab(id: number): Browser.Tabs.Tab {
   return found;
 }
 
+function findPage(tabId: number): number {
+  return openPages.get(findTab(tabId).id!)!;
+}
+
+/** Runs scripts in the open page of a tab, like the ones in the manifest. */
+export function runManifestScripts(
+  { id = 0 }: Browser.Tabs.Tab,
+  names: string[],
+): void {
+  runScripts(findPage(id), names);
+}
+
+function runScripts(page: number, names: string[]): void {
+  runningIn = page;
+  for (const name of names) files[name]?.();
+}
+
 async function inject({
   target,
   files: names = [],
   func,
   css,
-}: Injection): Promise<void> {
+}: Injection): Promise<object[]> {
   await Promise.resolve();
+  const page = findPage(target.tabId);
   if (findTab(target.tabId).url?.startsWith("chrome:"))
     throw new Error("Cannot access a chrome:// URL");
-  runningIn = target.tabId;
-  for (const name of names) {
-    if (name.startsWith("missing"))
-      throw new Error(`Could not load file: '${name}'.`);
-    injected.push(name);
-    files[name]?.();
-  }
+  const missing = names.find((name) => name.startsWith("missing"));
+  if (missing) throw new Error(`Could not load file: '${missing}'.`);
+
+  injected.push(...names);
+  runScripts(page, names);
   if (css) injected.push(css);
-  if (func) {
-    injected.push(func.name);
-    await func();
-  }
+  Object.defineProperty(performance, "timeOrigin", {
+    value: page,
+    configurable: true,
+  });
+  return [{ result: await func?.() }];
 }
 
 /** Like Chrome 146 and later: an error in a listener rejects, unless there is a response already. */
@@ -99,7 +128,7 @@ export async function sendMessage(
   message: unknown,
 ): Promise<unknown> {
   await Promise.resolve();
-  const listeners = messageListeners.get(tabId);
+  const listeners = messageListeners.get(findPage(tabId));
   if (!listeners)
     throw new Error(
       "Could not establish connection. Receiving end does not exist.",
@@ -141,11 +170,13 @@ const browser = {
   tabs: {
     async get(id: number) {
       await Promise.resolve();
-      return findTab(id);
+      return { ...findTab(id) };
     },
     sendMessage,
   },
 };
+
+reset();
 
 // The library looks this up when it is imported, so this file has to be imported first.
 Object.assign(globalThis, { browser });

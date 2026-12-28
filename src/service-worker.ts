@@ -52,43 +52,24 @@ type InjectOptions = {
    * - A string or array of strings, which will be treated as the `files` option.
    * - An object or array of objects that correspond with the options passed to
    *   `browser.scripting.executeScript` (except `target`).
-   * - An array that mixes both.
-   *
-   * They run in order, each one after the previous one has finished. If one
-   * cannot be injected, the ones after it are not injected either.
    */
-  scripts: string | ScriptInjection | (string | ScriptInjection)[];
+  scripts: string | string[] | ScriptInjection | ScriptInjection[];
   /**
    * Styles to inject into the page. They can be specified as:
    * - A string or array of strings, which will be treated as the `files` option.
    * - An object or array of objects that correspond with the options passed to
    *   `browser.scripting.insertCSS` (except `target`).
-   * - An array that mixes both.
-   *
-   * They are inserted in order, before the scripts. If one cannot be inserted,
-   * nothing after it is, including the scripts.
    */
-  styles?: string | CSSInjection | (string | CSSInjection)[];
+  styles?: string | string[] | CSSInjection | CSSInjection[];
 };
 
-/** File names in a row stay in one injection, so that they are all injected or none is. */
 function toInjections<T extends object>(
   input: string | T | (string | T)[] = [],
 ): (T | { files: string[] })[] {
-  const injections: (T | { files: string[] })[] = [];
-  let files: string[] | undefined;
-  for (const item of Array.isArray(input) ? input : [input]) {
-    if (typeof item !== "string") {
-      files = undefined;
-      injections.push(item);
-    } else if (files) {
-      files.push(item);
-    } else {
-      files = [item];
-      injections.push({ files });
-    }
-  }
-  return injections;
+  const items = Array.isArray(input) ? input : [input];
+  const files = items.filter((item) => typeof item === "string");
+  const injections = items.filter((item) => typeof item !== "string");
+  return files.length > 0 ? [...injections, { files }] : injections;
 }
 
 /**
@@ -123,7 +104,7 @@ export type ContentScriptActivationOptions = {
    * that extensions cannot access, such as `chrome://extensions`. By default,
    * the error is logged. Manual activation rejects instead.
    */
-  onError?: (error: unknown, tab: Tab) => void | Promise<void>;
+  onError?: (error: unknown, tab: Tab) => void;
 };
 
 /**
@@ -215,12 +196,19 @@ export function setupContentScriptActivation(
     const { beforeInjection, scripts, styles, afterInjection } = resolvedInject;
     await beforeInjection?.(context);
 
-    // One at a time and styles first, so that scripts find what comes before them in place.
+    // injection
     const target = { tabId: context.tabId };
-    for (const style of toInjections(styles))
-      await browser.scripting.insertCSS({ target, ...style });
-    for (const script of toInjections(scripts))
-      await browser.scripting.executeScript({ target, ...script });
+    const results = [
+      ...toInjections(scripts).map((script) =>
+        browser.scripting.executeScript({ target, ...script }),
+      ),
+      ...toInjections(styles).map((style) =>
+        browser.scripting.insertCSS({ target, ...style }),
+      ),
+    ];
+    // If one fails, the others can still be running.
+    await Promise.allSettled(results);
+    await Promise.all(results);
 
     // after injection
     await afterInjection?.(context);
