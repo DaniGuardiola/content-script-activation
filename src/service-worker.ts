@@ -203,7 +203,10 @@ export function setupContentScriptActivation(
     await injection;
 
     await checkPage(tabId, page);
-    await activateContentScript(context, scriptId);
+    if (!(await activateContentScript(context, scriptId)))
+      throw new Error(
+        "The content script did not answer. It has to call setupActivation(), with the same script ID if there is one.",
+      );
   }
 
   async function injectContentScript(context: InjectContext, page: unknown) {

@@ -238,6 +238,18 @@ test("manual activation rejects, and the next one tries again", async () => {
   expect(activations).toEqual(["a.js"]);
 });
 
+test("rejects when no script answers, and does not inject again", async () => {
+  addScript("a.js", "another ID");
+  const activate = setupContentScriptActivation({
+    inject: "a.js",
+    injectOnClick: false,
+  });
+
+  await expect(activate(tab)).rejects.toThrow("did not answer");
+  await expect(activate(tab)).rejects.toThrow("did not answer");
+  expect(injected).toEqual(["a.js"]);
+});
+
 test("activates a script from the manifest where it cannot inject", async () => {
   addScript("a.js");
   runManifestScripts(restrictedTab, ["a.js"]);
