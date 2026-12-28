@@ -28,6 +28,9 @@ type Tab = Browser.Tabs.Tab;
 type ScriptInjection = Omit<Browser.Scripting.ScriptInjection, "target">;
 type CSSInjection = Omit<Browser.Scripting.CSSInjection, "target">;
 
+/** The tab to activate the content script in. */
+export type ActivationTarget = Tab | { tabId: number };
+
 type InjectContext = {
   tab: Tab;
   tabId: number;
@@ -83,8 +86,7 @@ export type ContentScriptActivationOptions = {
   /**
    * Whether to activate the content script into the current tab when the
    * extension button is clicked. If `false`, the setup function will return
-   * a function that can be used to activate the content script by passing
-   * a target.
+   * a function that activates the content script in the tab you pass to it.
    * @default true
    */
   injectOnClick?: boolean;
@@ -112,7 +114,7 @@ export function setupContentScriptActivation(
    * strings is provided, it will be treated as the `inject.scripts` option.
    */
   options: ContentScriptActivationOptions & { injectOnClick: false },
-): (tab: Tab) => Promise<void>;
+): (target: ActivationTarget) => Promise<void>;
 /**
  * Sets up the content script activation system in the service worker.
  */
@@ -122,7 +124,7 @@ export function setupContentScriptActivation(
    * strings is provided, it will be treated as the `inject.scripts` option.
    */
   options: string | string[] | ContentScriptActivationOptions,
-): void | ((tab: Tab) => Promise<void>) {
+): void | ((target: ActivationTarget) => Promise<void>) {
   // options shorthand
   const resolvedOptions =
     typeof options === "string" || Array.isArray(options)
@@ -134,7 +136,9 @@ export function setupContentScriptActivation(
   /** The last injection of each tab, while it runs. */
   const injections = new Map<number, Promise<void>>();
 
-  async function activate(tab: Tab) {
+  async function activate(target: ActivationTarget) {
+    const tab =
+      "tabId" in target ? await browser.tabs.get(target.tabId) : target;
     if (!tab.id) return;
     const context = { tab, tabId: tab.id };
 

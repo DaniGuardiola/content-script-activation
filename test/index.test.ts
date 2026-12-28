@@ -181,3 +181,24 @@ test("waits for an async filterTab", async () => {
   await click(tab);
   expect(injected).toEqual(["a.js"]);
 });
+
+test("activates manually, with a tab ID or a whole tab", async () => {
+  addScript("a.js");
+  const filtered: (string | undefined)[] = [];
+  const activate = setupContentScriptActivation({
+    filterTab: ({ url }) => filtered.push(url),
+    inject: "a.js",
+    injectOnClick: false,
+  });
+
+  await click();
+  expect(injected).toEqual([]);
+
+  await activate({ tabId: 1 });
+  await activate(tab);
+  expect(injected).toEqual(["a.js"]);
+  expect(activations).toEqual(["a.js", "a.js"]);
+  expect(filtered).toEqual(["https://example.com/", "https://example.com/"]);
+
+  await expect(activate({ tabId: 99 })).rejects.toThrow("No tab with id: 99.");
+});
