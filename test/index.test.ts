@@ -4,6 +4,7 @@ import {
   files,
   injected,
   otherTab,
+  pageErrors,
   reset,
   sendMessage,
   tab,
@@ -113,3 +114,18 @@ test.each(["ping", 1, null])(
     expect(await sendMessage(1, message)).toEqual(["received", message]);
   },
 );
+
+test("does not inject again when the activation callback throws", async () => {
+  const error = new Error("Oops");
+  files["a.js"] = () => {
+    setupActivation(() => {
+      throw error;
+    });
+  };
+  setupContentScriptActivation("a.js");
+
+  await click();
+  await click();
+  expect(injected).toEqual(["a.js"]);
+  expect(pageErrors).toEqual([error, error]);
+});
