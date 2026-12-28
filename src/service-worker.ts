@@ -35,11 +35,13 @@ type InjectContext = {
 
 type InjectOptions = {
   /**
-   * Called before the scripts and styles are injected.
+   * Called before the scripts and styles are injected. Make sure that it
+   * finishes: until then, nothing else is injected in the same tab.
    */
   beforeInjection?: (context: InjectContext) => void | Promise<void>;
   /**
-   * Called after the scripts and styles are injected.
+   * Called after the scripts and styles are injected. Make sure that it
+   * finishes: until then, nothing else is injected in the same tab.
    */
   afterInjection?: (context: InjectContext) => void | Promise<void>;
   /**
@@ -128,21 +130,35 @@ export function setupContentScriptActivation(
 
   const { filterTab, inject, scriptId, injectOnClick = true } = resolvedOptions;
 
+  /** The last injection of each tab, while it runs. */
+  const injections = new Map<number, Promise<void>>();
+
   async function activate(tab: Tab) {
-    // check if it should run in tab
     if (!tab.id) return;
-    const tabId = tab.id;
+    const context = { tab, tabId: tab.id };
+
     if (filterTab && !filterTab(tab)) return;
 
-    // activate extension
-    const activationContext: RequestActivationContext = { tab, tabId };
-    const shouldInject = !(await activateContentScript(
-      activationContext,
-      scriptId,
-    ));
+    // A script that is there can be activated right away, even if an injection is still running.
+    if (await activateContentScript(context, scriptId)) return;
 
-    // exit if activation succeeded
-    if (!shouldInject) return;
+    // Wait for the previous injection: two at once would inject the script twice.
+    const injection = Promise.allSettled([injections.get(tab.id)]).then(() =>
+      injectAndActivate(context),
+    );
+    injections.set(tab.id, injection);
+    try {
+      await injection;
+    } finally {
+      if (injections.get(tab.id) === injection) injections.delete(tab.id);
+    }
+  }
+
+  async function injectAndActivate(context: InjectContext) {
+    const { tabId } = context;
+
+    // The previous injection may have added the script.
+    if (await activateContentScript(context, scriptId)) return;
 
     // injection shorthand
     const resolvedInject =
@@ -152,8 +168,7 @@ export function setupContentScriptActivation(
 
     // before injection
     const { beforeInjection, scripts, styles, afterInjection } = resolvedInject;
-    const injectionContext = { tab, tabId };
-    await beforeInjection?.(injectionContext);
+    await beforeInjection?.(context);
 
     // injection
     const injectionPromises = [];
@@ -190,10 +205,10 @@ export function setupContentScriptActivation(
     await Promise.all(injectionPromises);
 
     // after injection
-    await afterInjection?.(injectionContext);
+    await afterInjection?.(context);
 
     // initial activation
-    await activateContentScript(activationContext, scriptId);
+    await activateContentScript(context, scriptId);
   }
 
   if (injectOnClick) browser.action.onClicked.addListener(activate);

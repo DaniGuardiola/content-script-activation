@@ -129,3 +129,41 @@ test("does not inject again when the activation callback throws", async () => {
   expect(injected).toEqual(["a.js"]);
   expect(pageErrors).toEqual([error, error]);
 });
+
+test("two clicks at once inject once and activate twice", async () => {
+  addScript("a.js");
+  setupContentScriptActivation("a.js");
+
+  await click(tab, 2);
+  expect(injected).toEqual(["a.js"]);
+  expect(activations).toEqual(["a.js", "a.js"]);
+});
+
+test("activates a script that is there while its injection is still running", async () => {
+  addScript("a.js");
+  setupContentScriptActivation({
+    inject: { scripts: "a.js", afterInjection: () => new Promise(() => {}) },
+  });
+
+  await click();
+  await click();
+  expect(injected).toEqual(["a.js"]);
+  expect(activations).toEqual(["a.js"]);
+});
+
+test("afterInjection can activate the tab", async () => {
+  addScript("a.js");
+  const activate = setupContentScriptActivation({
+    inject: {
+      scripts: "a.js",
+      afterInjection: async ({ tab }) => {
+        await activate(tab);
+      },
+    },
+    injectOnClick: false,
+  });
+
+  await activate(tab);
+  expect(injected).toEqual(["a.js"]);
+  expect(activations).toEqual(["a.js", "a.js"]);
+});
