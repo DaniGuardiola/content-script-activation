@@ -67,6 +67,7 @@ export type ContentScriptActivationOptions = {
   /**
    * A function that determines whether the extension should be activated in a
    * tab. Return `true` to activate the extension, or `false` to ignore the tab.
+   * It can be async.
    */
   filterTab?: (tab: Tab) => unknown;
   /**
@@ -137,7 +138,7 @@ export function setupContentScriptActivation(
     if (!tab.id) return;
     const context = { tab, tabId: tab.id };
 
-    if (filterTab && !filterTab(tab)) return;
+    if (filterTab && !(await filterTab(tab))) return;
 
     // A script that is there can be activated right away, even if an injection is still running.
     if (await activateContentScript(context, scriptId)) return;

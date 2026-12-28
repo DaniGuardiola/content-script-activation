@@ -167,3 +167,17 @@ test("afterInjection can activate the tab", async () => {
   expect(injected).toEqual(["a.js"]);
   expect(activations).toEqual(["a.js", "a.js"]);
 });
+
+test("waits for an async filterTab", async () => {
+  addScript("a.js");
+  setupContentScriptActivation({
+    filterTab: ({ id }) => Promise.resolve(id === 1),
+    inject: "a.js",
+  });
+
+  await click(otherTab);
+  expect(injected).toEqual([]);
+
+  await click(tab);
+  expect(injected).toEqual(["a.js"]);
+});
