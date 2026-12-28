@@ -4,7 +4,7 @@ import {
   createRequestActivationMessage,
   isActivationSuccessMessage,
   type RequestActivationContext,
-} from "./messages.js";
+} from "./messages.ts";
 
 async function activateContentScript(
   context: RequestActivationContext,

@@ -10,7 +10,7 @@ export type RequestActivationContext = {
 };
 export type RequestActivationMessage = {
   [K in typeof KEY]: typeof TYPE_REQUEST_ACTIVATION;
-} & { context: RequestActivationContext; scriptId?: string };
+} & { context: RequestActivationContext; scriptId?: string | undefined };
 export function createRequestActivationMessage(
   context: RequestActivationContext,
   scriptId?: string,
@@ -25,7 +25,7 @@ export function isRequestActivationMessage(
 
 export type ActivationSuccessMessage = {
   [K in typeof KEY]: typeof TYPE_ACTIVATION_SUCCESS;
-} & { scriptId?: string };
+} & { scriptId?: string | undefined };
 export function createActivationSuccessMessage(
   scriptId?: string,
 ): ActivationSuccessMessage {

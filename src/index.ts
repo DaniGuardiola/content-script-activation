@@ -1,2 +1,2 @@
-export * from "./content-script.js";
-export * from "./service-worker.js";
+export * from "./content-script.ts";
+export * from "./service-worker.ts";
