@@ -18,9 +18,7 @@ let activations: string[] = [];
 /** Adds a content script that writes down its activations. */
 function addScript(name: string, scriptId?: string): void {
   files[name] = () => {
-    setupActivation(() => {
-      activations.push(name);
-    }, scriptId);
+    setupActivation(() => activations.push(name), scriptId);
   };
 }
 

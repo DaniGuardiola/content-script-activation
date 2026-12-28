@@ -22,7 +22,7 @@ export function setupActivation(
      * The ID of the script that was activated, if it was provided.
      */
     scriptId?: string,
-  ) => void | Promise<void>,
+  ) => void,
   scriptId?: string,
 ): void {
   // @ts-expect-error The types want listeners with `sendResponse` to always return `true`, but that
@@ -31,7 +31,7 @@ export function setupActivation(
     if (isRequestActivationMessage(message) && message.scriptId === scriptId) {
       // Answer first: without an answer, an error in the callback looks like a missing script.
       sendResponse(createActivationSuccessMessage(scriptId));
-      void onActivation?.(message.context, scriptId);
+      onActivation?.(message.context, scriptId);
     }
   });
 }
