@@ -1,239 +1,128 @@
-<h1>content-script-activation</h1>
+# content-script-activation
 
-[![API reference](https://img.shields.io/badge/tsdocs-%23007EC6?style=flat&logo=typescript&logoColor=%23fff&label=API%20reference&labelColor=%23555555)](https://tsdocs.dev/docs/content-script-activation/) [![Bundle size](https://deno.bundlejs.com/?q=content-script-activation%40latest&badge=&badge-style=flat&badge-raster=false)](https://bundlejs.com/?q=content-script-activation%40latest)
-
-Simpler injection of content scripts in browser extensions. Inject once, activate on click.
-
-```bash
-npm i content-script-activation
-```
-
-<!-- vscode-markdown-toc -->
-
-- [What this does](#what-this-does)
-- [Usage](#usage)
-- [Documentation](#documentation)
-  - [Filtering tabs](#filtering-tabs)
-  - [Executing code before or after injection](#executing-code-before-or-after-injection)
-  - [Injecting styles](#injecting-styles)
-  - [Customizing script and stylesheet injection](#customizing-script-and-stylesheet-injection)
-  - [Injecting multiple scripts and stylesheets](#injecting-multiple-scripts-and-stylesheets)
-  - [Scripts shorthands](#scripts-shorthands)
-  - [Omitting the activation callback](#omitting-the-activation-callback)
-  - [Multiple instances](#multiple-instances)
-  - [Manual activation](#manual-activation)
-- [Browser support](#browser-support)
-- [Features under consideration](#features-under-consideration)
-
-<!-- vscode-markdown-toc-config
-	numbering=false
-	autoSave=true
-	/vscode-markdown-toc-config -->
-<!-- /vscode-markdown-toc -->
-
-## <a name='Whatthisdoes'></a>What this does
-
-When building a browser extension, it is a common pattern to inject a content script when the extension icon is clicked. This is usually done like this:
+Run your content script every time the extension icon is clicked, without injecting it twice.
 
 ```ts
-browser.action.onClicked.addListener((tab) => {
-  browser.scripting.executeScript({
-    target: { tabId: tab.id },
-    files: ["content-script.js"],
-  });
-});
-```
-
-However, the problem is that on every click, the content script is injected again. This can cause trouble depending on how the content script is written. For example, if the content script adds an event listener to the `window` object, it will be added again on every click, leading to unexpected behavior.
-
-This package does things differently:
-
-- The content script is injected only once on the first click.
-- The "activation" event is triggered on every click, including the first one.
-
-To illustrate this, consider the following sequence of events:
-
-```
-Extension icon clicked
-  Content script injected
-  Activation event triggered
-Extension icon clicked
-  Activation event triggered
-Extension icon clicked
-  Activation event triggered
-(...)
-```
-
-This model is simpler and lets you think about "activation" as a single event that happens on every click. Script injection is handled for you.
-
-## <a name='Usage'></a>Usage
-
-On the service worker:
-
-```ts
+// service-worker.ts
 import { setupContentScriptActivation } from "content-script-activation";
 
 setupContentScriptActivation("content-script.js");
 ```
 
-On the content script:
-
 ```ts
+// content-script.ts
 import { setupActivation } from "content-script-activation";
 
 setupActivation(() => {
-  // do something on activation
+  console.log("The icon was clicked");
 });
 ```
 
-## <a name='Documentation'></a>Documentation
+The first click in a page injects `content-script.js` and calls your callback. The next ones only call the callback.
 
-### <a name='Filteringtabs'></a>Filtering tabs
+With `scripting.executeScript` alone, every click runs the whole file again, and you end up with duplicate event listeners, duplicate UI, and so on.
 
-If you want to inject the content script only on certain tabs, you can pass a filter function to `setupContentScriptActivation`:
+## Install
+
+```sh
+npm install content-script-activation
+```
+
+Your `manifest.json` needs the `scripting` permission, and access to the page. `activeTab` gives you that when the icon is clicked:
+
+```json
+{
+  "manifest_version": 3,
+  "name": "My extension",
+  "version": "1.0.0",
+  "permissions": ["activeTab", "scripting"],
+  "action": {},
+  "background": { "service_worker": "service-worker.js" }
+}
+```
+
+Don't set a `default_popup` in `action`: with a popup, browsers don't report clicks on the icon.
+
+**Bundle both files.** Injected scripts can't use `import`, and browsers can't find npm packages by name. Any bundler works, for example Bun:
+
+```sh
+bun build src/service-worker.ts src/content-script.ts --format iife --outdir dist
+```
+
+Put `manifest.json` in `dist` too, and load that folder in the browser.
+
+The file names you pass to `setupContentScriptActivation` are the bundled ones, relative to the root of the extension.
+
+## Options
+
+Pass an object instead of a file name to set any of these:
 
 ```ts
 setupContentScriptActivation({
-  filterTab: (tab) => tab.url?.startsWith("http"),
+  // The scripts to inject, or an object with more options (see below).
   inject: "content-script.js",
+
+  // Ignore some tabs. Can be async.
+  filterTab: (tab) => tab.url?.startsWith("https://"),
+
+  // Called when a click fails, for example on a chrome:// page.
+  // By default, the error is logged.
+  onError: (error, tab) => console.warn(`Can't run in tab ${tab.id}`, error),
 });
 ```
 
-The `tab` object ([`tabs.Tab` type](https://developer.mozilla.org/en-US/docs/Mozilla/Add-ons/WebExtensions/API/tabs/Tab)) is the one passed to the [`browser.action.onClicked.addListener`](https://developer.mozilla.org/en-US/docs/Mozilla/Add-ons/WebExtensions/API/action/onClicked) callback, and contains information about the tab where the extension icon was clicked (such as the ID, URL, title, etc).
+There are two more: [`scriptId`](#more-than-one-setup) and [`injectOnClick`](#activate-without-a-click).
 
-### <a name='Executingcodebeforeorafterinjection'></a>Executing code before or after injection
-
-If you need to run some code before injection (e.g. preparing a database connection) or after injection (e.g. sending a message to the content script), you can use the `beforeInject` and `afterInject` options:
+### Styles, several files, and hooks
 
 ```ts
 setupContentScriptActivation({
   inject: {
-    async beforeInjection(context) {
-      // ...
-    },
-    async afterInjection(context) {
-      // ...
-    },
-    scripts: "content-script.js",
-  },
-});
-```
-
-Both functions can be synchronous or asynchronous. They receive a `context` object with information about the tab where the content script is injected.
-
-### <a name='Injectingstyles'></a>Injecting styles
-
-You can inject stylesheets in a similar way to scripts:
-
-```ts
-setupContentScriptActivation({
-  inject: {
-    // ...
     styles: "content-style.css",
-  },
-});
-```
-
-### <a name='Customizingscriptandstylesheetinjection'></a>Customizing script and stylesheet injection
-
-If you need more control over how scripts or stylesheets are injected, you can pass option objects instead of strings:
-
-```ts
-setupContentScriptActivation({
-  inject: {
-    scripts: {
-      files: ["content-script.js"],
-      injectImmediately: false,
+    scripts: ["content-script.js", { files: ["page.js"], world: "MAIN" }],
+    beforeInjection: async ({ tab, tabId }) => {
+      // runs before anything is injected
     },
-    styles: {
-      files: ["content-style.css"],
-      origin: "USER",
+    afterInjection: async ({ tab, tabId }) => {
+      // runs after everything is injected, before this click activates the script
     },
   },
 });
 ```
 
-The options that can be passed correspond to the options that can be passed to [`browser.scripting.executeScript`](https://developer.mozilla.org/en-US/docs/Mozilla/Add-ons/WebExtensions/API/scripting/executeScript) and [`browser.scripting.insertCSS`](https://developer.mozilla.org/en-US/docs/Mozilla/Add-ons/WebExtensions/API/scripting/insertCSS), except for the `target` option (which is always set to the tab where the extension icon was clicked).
+`styles` and `scripts` take a file name, an object, or an array of them. The objects have the options of [`scripting.insertCSS`](https://developer.mozilla.org/en-US/docs/Mozilla/Add-ons/WebExtensions/API/scripting/insertCSS) and [`scripting.executeScript`](https://developer.mozilla.org/en-US/docs/Mozilla/Add-ons/WebExtensions/API/scripting/executeScript), except `target`: it's always the main frame of the tab.
 
-### <a name='Injectingmultiplescriptsandstylesheets'></a>Injecting multiple scripts and stylesheets
+Styles go first, and then the scripts, in order. If one can't be injected, the click fails and the rest are left out.
 
-You can inject multiple scripts and stylesheets by passing an array of strings or option objects:
+Make sure that both hooks finish. Until they do, nothing else is injected in that tab, even after a reload.
 
-```ts
-setupContentScriptActivation({
-  inject: {
-    scripts: ["content-script.js", "content-script-2.js"],
-    styles: ["content-style.css", "content-style-2.css"],
-  },
-});
-```
+At least one of the scripts has to call `setupActivation`, because that is how the package knows that they are already there. You can leave out the callback if you only want to inject things once.
 
-Note that you need to call `setupActivation` **from every content script** you want to inject.
+### More than one setup
 
-### <a name='Scriptsshorthands'></a>Scripts shorthands
-
-For brevity, `setupContentScriptActivation` has two shorthand APIs:
-
-- If you don't need to pass any other options, you can pass the script or scripts to inject directly in string form:
-
-  ```ts
-  setupContentScriptActivation("content-script.js");
-  ```
-
-- If you need to pass other options, but don't need any of the `inject` options, you can pass the script or scripts to inject directly to `inject`:
-
-  ```ts
-  setupContentScriptActivation({
-    filterTab: (tab) => tab.url?.startsWith("http"),
-    inject: "content-script.js",
-  });
-  ```
-
-### <a name='Omittingtheactivationcallback'></a>Omitting the activation callback
-
-If you don't need to run any code in your content script on activation (for example, if you only want to make sure that the script and styles are only injected once), you can omit the callback when calling `setupActivation`:
+Give each one its own `scriptId`, and pass the same ID to `setupActivation`:
 
 ```ts
-import { setupActivation } from "content-script-activation";
+// service-worker.ts
+setupContentScriptActivation({ inject: "one.js", scriptId: "one" });
+setupContentScriptActivation({ inject: "two.js", scriptId: "two" });
 
-setupActivation();
-```
-
-Note that you still need to call `setupActivation` from every content script you want to inject.
-
-### <a name='Multipleinstances'></a>Multiple instances
-
-If you want to use `setupContentScriptActivation` more than once, you **must** pass a unique ID to each instance:
-
-```ts
-// service-worker.js
-setupContentScriptActivation({
-  // ...
-  inject: "content-script-1.js",
-  scriptId: "content-script-1",
-});
-setupContentScriptActivation({
-  // ...
-  inject: "content-script-2.js",
-  scriptId: "content-script-2",
-});
-
-// content-script-1.js
+// one.ts
 setupActivation(() => {
   // ...
-}, "content-script-1");
+}, "one");
 
-// content-script-2.js
+// two.ts
 setupActivation(() => {
   // ...
-}, "content-script-2");
+}, "two");
 ```
 
-An example use case for this is when you want to inject different scripts on different tabs. In this case, you can use the `filterTab` option to filter the tabs where each script is injected.
+With `filterTab`, you can use this to run different scripts on different sites.
 
-### <a name='Manualactivation'></a>Manual activation
+### Activate without a click
 
-By default, the content script is activated when the extension icon is clicked. For advanced use cases, you can pass `false` to the `injectOnClick` option. This will disable the default behavior, and `setupContentScriptActivation` will return an asynchronous function that you can call to activate the content script manually. The function takes a target as an argument, which corresponds to the `target` option of [`browser.scripting.executeScript`](https://developer.mozilla.org/en-US/docs/Mozilla/Add-ons/WebExtensions/API/scripting/executeScript) ([`scripting.InjectionTarget`](https://developer.mozilla.org/en-US/docs/Mozilla/Add-ons/WebExtensions/API/scripting/InjectionTarget)).
+With `injectOnClick: false`, you get a function to call whenever you want, with a tab or its ID:
 
 ```ts
 const activate = setupContentScriptActivation({
@@ -241,14 +130,25 @@ const activate = setupContentScriptActivation({
   injectOnClick: false,
 });
 
-// when you want to activate the content script:
-await activate({ tabId: myTabId });
+await activate({ tabId });
+// or, if you have the whole tab:
+await activate(tab);
 ```
 
-## <a name='Browsersupport'></a>Browser support
+It rejects if something fails, and doesn't call `onError`. `activeTab` only covers tabs where the user has just clicked the icon, used a shortcut or similar. For any other tab, you need [host permissions](https://developer.mozilla.org/en-US/docs/Mozilla/Add-ons/WebExtensions/manifest.json/host_permissions).
 
-All browsers that support the underlying APIs should be supported. This is the case for Chrome and Firefox, and probably all desktop browsers that support extensions in the first place. Cross-browser API namespace compatibility is achieved through the [`browser-namespace`](https://github.com/DaniGuardiola/browser-namespace) package.
+### In the content script
 
-## <a name='Featuresunderconsideration'></a>Features under consideration
+The callback receives the tab, as it was when the icon was clicked:
 
-- Support `browser.scripting.removeCSS`.
+```ts
+setupActivation(({ tab, tabId }) => {
+  // ...
+});
+```
+
+## Good to know
+
+- "Once" means once per page load. After a navigation or a reload, the next click injects the script again.
+- When your extension updates, pages that are already open keep the old script, cut off from the extension. The next click injects the new one next to it.
+- This is tested in Chrome. It only uses APIs that Firefox has too, through [`browser-namespace`](https://github.com/DaniGuardiola/browser-namespace), but it isn't tested there.
