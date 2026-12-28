@@ -81,6 +81,8 @@ async function inject({
     throw new Error("Cannot access a chrome:// URL");
   runningIn = target.tabId;
   for (const name of names) {
+    if (name.startsWith("missing"))
+      throw new Error(`Could not load file: '${name}'.`);
     injected.push(name);
     files[name]?.();
   }
