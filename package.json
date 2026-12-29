@@ -1,6 +1,6 @@
 {
   "name": "content-script-activation",
-  "version": "1.0.3",
+  "version": "1.1.0",
   "description": "Simpler injection of content scripts in browser extensions. Inject once, activate on click.",
   "keywords": [
     "browser-extension",
