@@ -4,7 +4,7 @@ import {
   createActivationSuccessMessage,
   isRequestActivationMessage,
   type RequestActivationContext,
-} from "./messages.js";
+} from "./messages.ts";
 
 /**
  * Sets up the content script activation system in the content script.
@@ -24,12 +24,14 @@ export function setupActivation(
     scriptId?: string,
   ) => void,
   scriptId?: string,
-) {
+): void {
+  // @ts-expect-error The types want listeners with `sendResponse` to always return `true`, but that
+  // announces an answer, and there is none for other messages.
   browser.runtime.onMessage.addListener((message, _, sendResponse) => {
     if (isRequestActivationMessage(message) && message.scriptId === scriptId) {
-      onActivation?.(message.context, scriptId);
-      // @ts-expect-error Bad types?
+      // Answer first: without an answer, an error in the callback looks like a missing script.
       sendResponse(createActivationSuccessMessage(scriptId));
+      onActivation?.(message.context, scriptId);
     }
   });
 }
